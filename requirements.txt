@@ -2,3 +2,5 @@ numpy==1.26.4
 opencv-python==4.11.0.86
 
 # pyorbbecsdk2 需要根据 Orbbec 官方 SDK 安装说明单独安装
+
+open3d==0.18.0

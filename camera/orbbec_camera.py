@@ -64,8 +64,8 @@ class OrbbecCamera:
             v = p.as_video_stream_profile()
 
             if (
-                v.get_width() == 800
-                and v.get_height() == 600
+                v.get_width() == 1600
+                and v.get_height() == 1200
                 and v.get_fps() == 30
                 and p.get_format() == ob.OBFormat.Y16
             ):
@@ -73,7 +73,7 @@ class OrbbecCamera:
                 break
 
         if depth_profile is None:
-            raise RuntimeError("找不到匹配的 800×600 Y16 深度配置")
+            raise RuntimeError("找不到匹配的 1600×1200 Y16 深度配置")
 
         # 3. 启用 RGB 和 Depth
         self.config.enable_stream(color_profile)
@@ -120,17 +120,21 @@ class OrbbecCamera:
                     self.selected_roi = (x1, y1, x2, y2)
 
     # 获取 RGB-D 数据
-    def get_frames(self):
+    def get_frames(self, return_frameset=False):
 
         frames = self.pipeline.wait_for_frames(1000)
 
         if frames is None:
+            if return_frameset:
+                return None, None, None, None
             return None, None, None
 
         color_frame = frames.get_color_frame()
         depth_frame = frames.get_depth_frame()
 
         if color_frame is None or depth_frame is None:
+            if return_frameset:
+                return None, None, None, None
             return None, None, None
 
         # 检查 RGB 和 Depth 是否已经完成对齐
@@ -196,34 +200,42 @@ class OrbbecCamera:
 
             self.depth_debug_printed = True
 
+        if return_frameset:
+            return color_image, depth_image, depth_scale, frames
+
         return color_image, depth_image, depth_scale
+
 
 
 
 
     def make_depth_display(self, depth_image, depth_scale):
 
+        # 将原始深度数据转换为毫米
         depth_mm = depth_to_mm(depth_image, depth_scale)
 
-        # 有效深度区域
+        # 设置深度图显示范围，单位：mm
+        min_depth = 500.0
+        max_depth = 3000.0
+
+        # 仅将显示范围内的有效深度用于颜色映射
         valid_mask = (
-            np.isfinite(depth_mm) &
-            (depth_image > 0)
+            np.isfinite(depth_mm)
+            & (depth_mm >= min_depth)
+            & (depth_mm <= max_depth)
         )
 
-        # 固定显示范围：10 cm ~ 1 m
-        min_depth = 100.0
-        max_depth = 1000.0
-
+        # 创建归一化深度图
         depth_display = np.zeros(
             depth_image.shape,
             dtype=np.uint8
         )
 
-        # 距离越近越亮，距离越远越暗
+        # 将 500~3000 mm 映射到 0~255
         scaled = (
-            (max_depth - depth_mm) /
-            (max_depth - min_depth) * 255.0
+            (depth_mm - min_depth)
+            / (max_depth - min_depth)
+            * 255.0
         )
 
         depth_display[valid_mask] = np.clip(
@@ -232,10 +244,17 @@ class OrbbecCamera:
             255
         ).astype(np.uint8)
 
-        return depth_mm, cv2.cvtColor(
+        # TURBO 伪彩色映射
+        depth_color = cv2.applyColorMap(
             depth_display,
-            cv2.COLOR_GRAY2BGR
+            cv2.COLORMAP_TURBO
         )
+
+        # 无效深度及显示范围之外的区域设为黑色
+        depth_color[~valid_mask] = (0, 0, 0)
+
+        # 返回原始毫米深度数据和伪彩色显示图
+        return depth_mm, depth_color
 
 
 
